@@ -1,0 +1,47 @@
+name: Poly Glass Android
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        run: unzip -o Poly_Glass_Source_1.4.0_Neural.zip -x '.github/*'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: python -m pip install onnx==1.17.0 && python fetch_models.py
+      - run: |
+          for test in tests/test_*.js; do node "$test" || exit 1; done
+          node --check app/src/main/assets/inject.js
+          mkdir -p /tmp/ctc-tests
+          javac -d /tmp/ctc-tests app/src/main/java/ru/polyglass/schedule/CtcDecoder.java tests/TestCtc.java
+          java -cp /tmp/ctc-tests ru.polyglass.schedule.TestCtc
+      - name: Restore original private signing key
+        env:
+          KEY: ${{ secrets.POLYGLASS_SIGN_KEY_B64 }}
+        run: |
+          test -n "$KEY"
+          printf '%s' "$KEY" | base64 --decode > polyglass.p12
+      - name: Assemble signed APK
+        env:
+          POLYGLASS_SIGN_PASSWORD: ${{ secrets.POLYGLASS_SIGN_PASSWORD }}
+        run: |
+          test -n "$POLYGLASS_SIGN_PASSWORD"
+          gradle --no-daemon :app:assembleRelease
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee /tmp/poly-cert.txt
+          grep -qi 'd909274eb79491f9b292200a4bf6aec5b7f7d0a463fec3c1460e505bdd992601' /tmp/poly-cert.txt
+          cp app/build/outputs/apk/release/app-release.apk Poly_Glass_1.4.0_Neural.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Poly_Glass_1.4.0_Neural
+          path: Poly_Glass_1.4.0_Neural.apk
+          
